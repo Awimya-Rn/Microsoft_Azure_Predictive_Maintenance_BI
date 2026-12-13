@@ -1,0 +1,436 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transformation>
+  <info>
+    <name>etl4_fact_error</name>
+    <description>ETL-4: PdM_errors.csv -&gt; fact_error (parse datetime, lookup dimensi, load)</description>
+    <extended_description/>
+    <trans_version/>
+    <trans_type>Normal</trans_type>
+    <directory>/</directory>
+    <parameters>
+      <parameter>
+        <name>SRC_DIR</name>
+        <default_value>D:/COLLEGE/SEM 5/BISNIS/TUGAS/FINAL PROJECT/ETL-4/source</default_value>
+        <description>Folder sumber PdM_errors.csv</description>
+      </parameter>
+    </parameters>
+    <log>
+      <trans-log-table>
+        <connection/>
+        <schema/>
+        <table/>
+        <size_limit_lines/>
+        <interval/>
+        <timeout_days/>
+      </trans-log-table>
+      <perf-log-table>
+        <connection/>
+        <schema/>
+        <table/>
+        <interval/>
+        <timeout_days/>
+      </perf-log-table>
+      <channel-log-table>
+        <connection/>
+        <schema/>
+        <table/>
+        <timeout_days/>
+      </channel-log-table>
+      <step-log-table>
+        <connection/>
+        <schema/>
+        <table/>
+        <timeout_days/>
+      </step-log-table>
+      <metrics-log-table>
+        <connection/>
+        <schema/>
+        <table/>
+        <timeout_days/>
+      </metrics-log-table>
+    </log>
+    <maxdate>
+      <connection/>
+      <table/>
+      <field/>
+      <offset>0.0</offset>
+      <maxdiff>0.0</maxdiff>
+    </maxdate>
+    <size_rowset>10000</size_rowset>
+    <sleep_time_empty>50</sleep_time_empty>
+    <sleep_time_full>50</sleep_time_full>
+    <unique_connections>N</unique_connections>
+    <feedback_shown>Y</feedback_shown>
+    <feedback_size>50000</feedback_size>
+    <using_thread_priorities>Y</using_thread_priorities>
+    <shared_objects_file/>
+    <capture_step_performance>N</capture_step_performance>
+    <step_performance_capturing_delay>1000</step_performance_capturing_delay>
+    <step_performance_capturing_size_limit>100</step_performance_capturing_size_limit>
+    <dependencies/>
+    <partitionschemas/>
+    <slaveservers/>
+    <clusterschemas/>
+    <created_user>-</created_user>
+    <created_date>2026/12/05 23:00:00.000</created_date>
+    <modified_user>-</modified_user>
+    <modified_date>2026/12/05 23:00:00.000</modified_date>
+    <key_for_session_key/>
+    <is_key_private>N</is_key_private>
+  </info>
+  <notepads/>
+  <connection>
+    <name>pdm_dw_mysql</name>
+    <server>localhost</server>
+    <type>MYSQL</type>
+    <access>Native</access>
+    <database>pdm_dw</database>
+    <port>3306</port>
+    <username>root</username>
+    <password>root</password>
+    <servername/>
+    <data_tablespace/>
+    <index_tablespace/>
+    <attributes>
+      <attribute>
+        <code>FORCE_IDENTIFIERS_TO_LOWERCASE</code>
+        <attribute>N</attribute>
+      </attribute>
+      <attribute>
+        <code>FORCE_IDENTIFIERS_TO_UPPERCASE</code>
+        <attribute>N</attribute>
+      </attribute>
+      <attribute>
+        <code>IS_CLUSTERED</code>
+        <attribute>N</attribute>
+      </attribute>
+      <attribute>
+        <code>PORT_NUMBER</code>
+        <attribute>3306</attribute>
+      </attribute>
+      <attribute>
+        <code>PRESERVE_RESERVED_WORD_CASE</code>
+        <attribute>Y</attribute>
+      </attribute>
+      <attribute>
+        <code>QUOTE_ALL_FIELDS</code>
+        <attribute>N</attribute>
+      </attribute>
+      <attribute>
+        <code>STREAM_RESULTS</code>
+        <attribute>Y</attribute>
+      </attribute>
+      <attribute>
+        <code>SUPPORTS_BOOLEAN_DATA_TYPE</code>
+        <attribute>Y</attribute>
+      </attribute>
+      <attribute>
+        <code>SUPPORTS_TIMESTAMP_DATA_TYPE</code>
+        <attribute>Y</attribute>
+      </attribute>
+      <attribute>
+        <code>USE_POOLING</code>
+        <attribute>N</attribute>
+      </attribute>
+    </attributes>
+  </connection>
+  <order>
+    <hop>
+      <from>Baca PdM_errors.csv</from>
+      <to>Derive date_key dan time_key</to>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Derive date_key dan time_key</from>
+      <to>Lookup machine_key</to>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Baca dim_machine</from>
+      <to>Lookup machine_key</to>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Lookup machine_key</from>
+      <to>Lookup error_type_key</to>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Baca dim_error</from>
+      <to>Lookup error_type_key</to>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Lookup error_type_key</from>
+      <to>Tulis fact_error</to>
+      <enabled>Y</enabled>
+    </hop>
+  </order>
+  <step>
+    <name>Baca PdM_errors.csv</name>
+    <type>CsvInput</type>
+    <description>Sumber: PdM_errors.csv (datetime,machineID,errorID)</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <filename>${SRC_DIR}/PdM_errors.csv</filename>
+    <filename_field/>
+    <rownum_field/>
+    <include_filename>N</include_filename>
+    <separator>,</separator>
+    <enclosure>"</enclosure>
+    <header>Y</header>
+    <buffer_size>50000</buffer_size>
+    <lazy_conversion>Y</lazy_conversion>
+    <add_filename_result>N</add_filename_result>
+    <parallel>N</parallel>
+    <newline_possible>Y</newline_possible>
+    <encoding>UTF-8</encoding>
+    <fields>
+      <field>
+        <name>datetime</name>
+        <type>Date</type>
+        <format>yyyy-MM-dd HH:mm:ss</format>
+        <currency/>
+        <decimal/>
+        <group/>
+        <length>-1</length>
+        <precision>-1</precision>
+        <trim_type>none</trim_type>
+      </field>
+      <field>
+        <name>machineID</name>
+        <type>Integer</type>
+        <format/>
+        <currency/>
+        <decimal/>
+        <group/>
+        <length>-1</length>
+        <precision>-1</precision>
+        <trim_type>none</trim_type>
+      </field>
+      <field>
+        <name>errorID</name>
+        <type>String</type>
+        <format/>
+        <currency/>
+        <decimal/>
+        <group/>
+        <length>-1</length>
+        <precision>-1</precision>
+        <trim_type>none</trim_type>
+      </field>
+    </fields>
+  </step>
+  <step>
+    <name>Derive date_key dan time_key</name>
+    <type>ScriptValueMod</type>
+    <description>Turunkan date_key (yyyyMMdd), time_key (jam), error_count=1</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <compatible>N</compatible>
+    <optimizationLevel>9</optimizationLevel>
+    <jsScripts>
+      <jsScript>
+        <jsScript_type>0</jsScript_type>
+        <jsScript_name>Derive keys</jsScript_name>
+        <jsScript_script><![CDATA[
+if (datetime != null) {
+  date_key = (datetime.getYear()+1900)*10000 + (datetime.getMonth()+1)*100 + datetime.getDate();
+  time_key = datetime.getHours();
+} else {
+  date_key = null;
+  time_key = null;
+}
+error_count = 1;
+]]></jsScript_script>
+      </jsScript>
+    </jsScripts>
+    <fields>
+      <field>
+        <name>date_key</name>
+        <rename>date_key</rename>
+        <type>Integer</type>
+        <length>-1</length>
+        <precision>-1</precision>
+        <replace>N</replace>
+      </field>
+      <field>
+        <name>time_key</name>
+        <rename>time_key</rename>
+        <type>Integer</type>
+        <length>-1</length>
+        <precision>-1</precision>
+        <replace>N</replace>
+      </field>
+      <field>
+        <name>error_count</name>
+        <rename>error_count</rename>
+        <type>Integer</type>
+        <length>-1</length>
+        <precision>-1</precision>
+        <replace>N</replace>
+      </field>
+    </fields>
+  </step>
+  <step>
+    <name>Baca dim_machine</name>
+    <type>TableInput</type>
+    <description>Info stream untuk lookup machine_key</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <connection>pdm_dw_mysql</connection>
+    <sql>SELECT machine_id, machine_key FROM dim_machine</sql>
+    <limit>0</limit>
+    <lookup/>
+    <execute_each_row>N</execute_each_row>
+    <variables_active>N</variables_active>
+    <lazy_conversion_active>N</lazy_conversion_active>
+  </step>
+  <step>
+    <name>Lookup machine_key</name>
+    <type>StreamLookup</type>
+    <description>machineID -&gt; machine_key (dim_machine)</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <from>Baca dim_machine</from>
+    <input_sorted>N</input_sorted>
+    <preserve_memory>N</preserve_memory>
+    <sorted_list>N</sorted_list>
+    <integer_pair>N</integer_pair>
+    <lookup>
+      <key>
+        <name>machineID</name>
+        <field>machine_id</field>
+      </key>
+      <value>
+        <name>machine_key</name>
+        <rename>machine_key</rename>
+        <default/>
+        <type>Integer</type>
+      </value>
+    </lookup>
+  </step>
+  <step>
+    <name>Baca dim_error</name>
+    <type>TableInput</type>
+    <description>Info stream untuk lookup error_type_key</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <connection>pdm_dw_mysql</connection>
+    <sql>SELECT error_id, error_type_key FROM dim_error</sql>
+    <limit>0</limit>
+    <lookup/>
+    <execute_each_row>N</execute_each_row>
+    <variables_active>N</variables_active>
+    <lazy_conversion_active>N</lazy_conversion_active>
+  </step>
+  <step>
+    <name>Lookup error_type_key</name>
+    <type>StreamLookup</type>
+    <description>errorID -&gt; error_type_key (dim_error)</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <from>Baca dim_error</from>
+    <input_sorted>N</input_sorted>
+    <preserve_memory>N</preserve_memory>
+    <sorted_list>N</sorted_list>
+    <integer_pair>N</integer_pair>
+    <lookup>
+      <key>
+        <name>errorID</name>
+        <field>error_id</field>
+      </key>
+      <value>
+        <name>error_type_key</name>
+        <rename>error_type_key</rename>
+        <default/>
+        <type>Integer</type>
+      </value>
+    </lookup>
+  </step>
+  <step>
+    <name>Tulis fact_error</name>
+    <type>TableOutput</type>
+    <description>Load ke pdm_dw.fact_error</description>
+    <distribute>Y</distribute>
+    <custom_distribution/>
+    <copies>1</copies>
+    <partitioning>
+      <method>none</method>
+      <schema_name/>
+    </partitioning>
+    <connection>pdm_dw_mysql</connection>
+    <schema/>
+    <table>fact_error</table>
+    <commit>1000</commit>
+    <truncate>Y</truncate>
+    <ignore_errors>N</ignore_errors>
+    <use_batch>Y</use_batch>
+    <specify_fields>Y</specify_fields>
+    <partitioning_enabled>N</partitioning_enabled>
+    <partitioning_field/>
+    <partitioning_daily>N</partitioning_daily>
+    <partitioning_monthly>Y</partitioning_monthly>
+    <tablename_in_field>N</tablename_in_field>
+    <tablename_field/>
+    <tablename_in_table>Y</tablename_in_table>
+    <return_keys>N</return_keys>
+    <return_field/>
+    <fields>
+      <field>
+        <column_name>date_key</column_name>
+        <stream_name>date_key</stream_name>
+      </field>
+      <field>
+        <column_name>time_key</column_name>
+        <stream_name>time_key</stream_name>
+      </field>
+      <field>
+        <column_name>machine_key</column_name>
+        <stream_name>machine_key</stream_name>
+      </field>
+      <field>
+        <column_name>error_type_key</column_name>
+        <stream_name>error_type_key</stream_name>
+      </field>
+      <field>
+        <column_name>error_count</column_name>
+        <stream_name>error_count</stream_name>
+      </field>
+      <field>
+        <column_name>error_datetime</column_name>
+        <stream_name>datetime</stream_name>
+      </field>
+    </fields>
+  </step>
+</transformation>

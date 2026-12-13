@@ -52,7 +52,7 @@ Pemetaan anggota, paket ETL, dan visualisasi:
 |  Nevita | ETL-2 (`fact_failure`)         | Jumlah kegagalan per bulan                  | Line chart     |
 |  Arifah | ETL-3 (`fact_maintenance`)     | Preventive vs corrective per komponen       | Stacked column |
 |  Hafizh | ETL-4 (`fact_error`)           | Jumlah error per jenis error                | Bar chart      |
-| Julian  | ETL-5 (semua dimensi)            | Proporsi kegagalan per komponen             | Donut chart    |
+|  Julian | ETL-5 (semua dimensi)            | Proporsi kegagalan per komponen             | Donut chart    |
 
 Catatan pada file `.pbix`: tiap halaman punya satu visual utama untuk KPI-nya, tetapi halaman 1 juga memuat matriks detail, dan halaman 5 memuat kartu serta tabel rincian di samping donat. Elemen tambahan ini pelengkap pembacaan KPI yang sama (bukan KPI baru), jadi aturan 1 KPI per visualisasi tetap terjaga. Jika dosen menghitung ketat "1 orang 1 visual", matriks (halaman 1) serta tabel dan kartu (halaman 5) adalah elemen yang bisa dihapus tanpa mengubah KPI.
 
@@ -60,20 +60,7 @@ Catatan pada file `.pbix`: tiap halaman punya satu visual utama untuk KPI-nya, t
 
 ## Bagian A. Dokumentasi Data Warehouse
 
-### A.1 Gambaran umum
-
-Dokumen merangkum perancangan data warehouse untuk dataset Predictive Maintenance: skema OLTP, penentuan KPI, skema data warehouse (star schema), paket ETL, dan pembagian dashboard untuk **5 anggota kelompok**.
-
-File pendukung yang disebut di dokumen:
-
-| File                        | Isi                                        |
-| --------------------------- | ------------------------------------------ |
-| `DW_PdM_Star_Schema.xlsx` | Hasil star schema (1 tabel = 1 sheet)      |
-| `oltp_pdm_schema.sql`     | DDL database OLTP `pdm_oltp`             |
-| `dw_pdm_schema.sql`       | DDL data warehouse `pdm_dw` + view KPI   |
-| `etl_pdm_packages.sql`    | Prosedur ETL-1 sampai ETL-5 dan orkestrasi |
-
-### A.2 Dataset sumber
+### A.1 Dataset sumber
 
 | Sumber CSV            | Isi                                                         | Jumlah baris |
 | --------------------- | ----------------------------------------------------------- | -----------: |
@@ -86,7 +73,7 @@ File pendukung yang disebut di dokumen:
 - Cakupan: 100 mesin (4 model), 4 komponen (`comp1`-`comp4`), 5 jenis error (`error1`-`error5`).
 - Periode: maintenance mulai 2014-06-01; failure, error, dan telemetry mulai 2015-01-01 sampai 2016-01-01.
 
-### A.3 Skema OLTP (`pdm_oltp`)
+### A.2 Skema OLTP (`pdm_oltp`)
 
 Bentuk 3NF, data level detail (belum diagregasi).
 
@@ -153,7 +140,7 @@ erDiagram
 - `maintenance_type` tidak disimpan di OLTP karena tidak ada di data sumber; kolom ini diturunkan oleh ETL-3.
 - `date_key` dan `time_key` tidak ada di OLTP; keduanya dibentuk ETL dari kolom `*_datetime`.
 
-### A.4 Penentuan KPI
+### A.3 Penentuan KPI
 
 KPI dirumuskan dari pertanyaan bisnis seputar perawatan mesin. Setiap KPI dipetakan ke **satu visualisasi**, dan setiap visualisasi memiliki **satu view SQL** di `dw_pdm_schema.sql`.
 
@@ -179,7 +166,7 @@ KPI dirumuskan dari pertanyaan bisnis seputar perawatan mesin. Setiap KPI dipeta
 | Error per jenis        | error1 = 1.010, error2 = 988, error3 = 838, error4 = 727, error5 = 356             |
 | Kegagalan per komponen | comp2 = 259 (±34%), comp1 = 192 (±25%), comp4 = 179 (±24%), comp3 = 131 (±17%) |
 
-### A.5 Skema data warehouse (star schema, `pdm_dw`)
+### A.4 Skema data warehouse (star schema, `pdm_dw`)
 
 | Tabel                    | Tipe                    | Grain                                                             | Relasi ke                                                      |
 | ------------------------ | ----------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -250,7 +237,7 @@ Asumsi: sumber CSV hanya berupa snapshot, sehingga pada load awal setiap mesin m
 - `time_key` sama dengan jam (0-23). Seluruh kegagalan terjadi pada jam 03 dan 06, sehingga analisis per jam tidak informatif.
 - Lookup `machine_key` memakai versi mesin yang berlaku pada tanggal kejadian (`effective_date` s.d. `expiry_date`).
 
-### A.6 Paket ETL
+### A.5 Paket ETL
 
 Setiap anggota membuat 1 paket ETL dengan prioritas pada fact table. **ETL-5 (dimensi) harus dijalankan paling awal.**
 
@@ -272,7 +259,7 @@ Setiap anggota membuat 1 paket ETL dengan prioritas pada fact table. **ETL-5 (di
 | `fact_error`                       | 3.919                                       |
 | `fact_telemetry_daily`             | 36.600 baris; Σ`reading_count` = 876.100 |
 
-### A.7 Dashboard dan pembagian tugas
+### A.6 Dashboard dan pembagian tugas
 
 Setiap anggota membuat 1 visualisasi (1 KPI per visualisasi) dan mengerjakan paket ETL pada tabel yang menjadi sumber visualisasinya.
 

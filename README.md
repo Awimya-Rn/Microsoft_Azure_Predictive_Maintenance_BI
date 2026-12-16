@@ -136,7 +136,7 @@ erDiagram
 **Keputusan desain OLTP**
 
 - OLTP hanya menyimpan keadaan terkini mesin. Riwayat perubahan ditangani logika SCD di ETL.
-- `machines.updated_at` dipakai ETL untuk mendeteksi perubahan `age` dan `model`.
+- `machines.updated_at` mencatat waktu pembaruan terakhir data mesin di OLTP; pada implementasi Pentaho (ETL-5), perubahan `age` dan `model` dideteksi dengan membandingkan nilai terkini OLTP terhadap baris aktif (`is_current = 1`) di `dim_machine`.
 - `maintenance_type` tidak disimpan di OLTP karena tidak ada di data sumber; kolom ini diturunkan oleh ETL-3.
 - `date_key` dan `time_key` tidak ada di OLTP; keduanya dibentuk ETL dari kolom `*_datetime`.
 
@@ -237,19 +237,215 @@ Asumsi: sumber CSV hanya berupa snapshot, sehingga pada load awal setiap mesin m
 - `time_key` sama dengan jam (0-23). Seluruh kegagalan terjadi pada jam 03 dan 06, sehingga analisis per jam tidak informatif.
 - Lookup `machine_key` memakai versi mesin yang berlaku pada tanggal kejadian (`effective_date` s.d. `expiry_date`).
 
-### A.5 Paket ETL
+### A.5 Paket ETL (Pentaho Data Integration)
 
-Setiap anggota membuat 1 paket ETL dengan prioritas pada fact table. **ETL-5 (dimensi) harus dijalankan paling awal.**
+Setiap anggota membuat 1 paket ETL menggunakan **Pentaho Data Integration (Spoon)** yang disimpan pada direktori `etl_pentaho/` (`etl_1` s.d. `etl_5`) dengan prioritas pada fact table. **ETL-5 (dimensi) wajib dijalankan paling awal** sebelum paket ETL fact table dijalankan.
 
-| Paket | Target                   | Prosedur                          | Transformasi utama                                                                                                  | Dependensi             |
-| ----- | ------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| ETL-1 | `fact_telemetry_daily` | `usp_etl1_fact_telemetry_daily` | Agregasi 876.100 baris per jam menjadi per mesin per hari (avg/min/max); lookup `machine_key` dan `date_key`    | Dimensi                |
-| ETL-2 | `fact_failure`         | `usp_etl2_fact_failure`         | Pecah datetime menjadi `date_key` dan `time_key`; lookup `machine_key` dan `component_key`                  | Dimensi                |
-| ETL-3 | `fact_maintenance`     | `usp_etl3_fact_maintenance`     | Sama seperti ETL-2, ditambah penentuan `maintenance_type`                                                         | Dimensi                |
-| ETL-4 | `fact_error`           | `usp_etl4_fact_error`           | Pecah datetime; lookup `machine_key` dan `error_type_key`                                                       | Dimensi                |
-| ETL-5 | Semua dimensi            | `usp_etl5_load_dimensions`      | Load `dim_machine` (logika SCD 0/1/2), `dim_component`, `dim_error`; bangkitkan `dim_date` dan `dim_time` | Dijalankan paling awal |
+| Paket | Anggota | File Pentaho (`etl_pentaho/`) | Sumber → Target | Transformasi utama | Dependensi |
+| ----- | ------- | ----------------------------- | ---------------- | ------------------ | ---------- |
+| ETL-1 | Ilham | `etl_1/etl1_fact_telemetry_daily.ktr` | `pdm_oltp.telemetry_readings` → `pdm_dw.fact_telemetry_daily` | Agregasi 876.100 baris sensor per jam menjadi 36.600 baris per mesin per hari (`reading_count`, `avg/min/max`); lookup `date_key` dan `machine_key` (rentang SCD); filter validasi; `Insert / update` | Dimensi (ETL-5) |
+| ETL-2 | Nevita | `etl_2/JOB_ETL_PdM_Failure.kjb`, `TR_fact_failure.ktr` (+ 4 `.ktr` dimensi pendukung) | `PdM_failures.csv` → `fact_failure` (+ output CSV) | Pecah `datetime` menjadi `date_key` dan `time_key`; *stream lookup* `component_key` dan `machine_key`; filter validasi; urutkan waktu dan bangkitkan `failure_id` | Dimensi (ETL-5 / `.ktr` pendukung pada job) |
+| ETL-3 | Arifah | `etl_3/tr_fact_maintenance.ktr` | `pdm_oltp.maintenance_records` & `failures` → `pdm_dw.fact_maintenance` | Ekstrak `date_key` dan `time_key`; *stream lookup* ke data `failures` dan `Value mapper` untuk menentukan `maintenance_type` (`Corrective` vs `Preventive`); lookup `component_key` dan `machine_key` (rentang SCD); `Insert / update` | Dimensi (ETL-5) |
+| ETL-4 | Hafizh | `etl_4/etl4_job.kjb`, `etl4_fact_error.ktr` | `PdM_errors.csv` → `fact_error` | Pecah `datetime` menjadi `date_key` dan `time_key` serta set `error_count = 1`; *stream lookup* `machine_key` dan `error_type_key` dari tabel dimensi; `Table output` | Dimensi (ETL-5) |
+| ETL-5 | Julian | `etl_5/jb_etl5_load_dimensions.kjb` (`tr_dim_date.ktr`, `tr_dim_time.ktr`, `tr_dim_component.ktr`, `tr_dim_error.ktr`, `tr_dim_machine.ktr`) | `pdm_oltp` & generator → `pdm_dw` (5 tabel dimensi) | Bangkitkan `dim_date` (580 hari) dan `dim_time` (24 jam); muat `dim_component` dan `dim_error`; kelola logika SCD Type 0/1/2 pada `dim_machine` | Dijalankan paling awal |
 
-**Validasi hasil ETL**
+#### A.5.1 ETL-1: `fact_telemetry_daily` (`etl_pentaho/etl_1/`)
+
+- **Penanggung jawab**: Mokhammad Ilham Putra Wijaya
+- **File transformasi**: `etl_pentaho/etl_1/etl1_fact_telemetry_daily.ktr`
+- **Koneksi database**: `pdm_oltp` (PostgreSQL sumber) → `pdm_dw` (PostgreSQL target)
+
+| Urutan | Nama Step | Tipe Step | Fungsi |
+| -----: | --------- | --------- | ------ |
+| 1 | `Source - Agregasi telemetry per mesin per hari` | Table input | Mengagregasi 876.100 baris `telemetry_readings` per `machine_id` dan tanggal (`CAST(reading_datetime AS DATE)`) menjadi 36.600 baris harian beserta `reading_count` dan `avg/min/max` untuk `volt`, `rotate`, `pressure`, dan `vibration` (dibulatkan 4 desimal) |
+| 2 | `Lookup dim_date` | Database lookup | Mencocokkan `reading_date = full_date` pada `dim_date` untuk memperoleh `date_key` |
+| 3 | `Lookup dim_machine` | Database lookup | Mencocokkan `machine_id` dengan masa berlaku versi mesin (`effective_date <= reading_date` dan `expiry_date >= reading_date`) pada `dim_machine` untuk memperoleh `machine_key` |
+| 4 | `Lookup berhasil?` | Filter rows | Memvalidasi `date_key IS NOT NULL AND machine_key IS NOT NULL`; baris valid diteruskan ke target, sedangkan baris gagal dikirim ke `Reject - tulis ke log` (*Write to log*) |
+| 5 | `Load fact_telemetry_daily` | Insert / update | Memuat 36.600 baris ke `fact_telemetry_daily` berdasarkan kunci komposit (`date_key`, `machine_key`) |
+
+![Alur transformasi ETL-1 fact_telemetry_daily](images/etl/1/image.png)
+
+*Gambar: Alur transformasi `etl1_fact_telemetry_daily.ktr` di Pentaho Spoon.*
+
+![Preview data hasil agregasi dan lookup ETL-1](images/etl/1/image%20copy.png)
+
+*Gambar: Preview data hasil agregasi harian sensor beserta `date_key` dan `machine_key` pada ETL-1.*
+
+![Log eksekusi transformasi ETL-1](images/etl/1/image%20copy%202.png)
+
+*Gambar: Log eksekusi `etl1_fact_telemetry_daily.ktr` (36.600 baris berhasil diproses dan dimuat tanpa error).*
+
+#### A.5.2 ETL-2: `fact_failure` (`etl_pentaho/etl_2/`)
+
+- **Penanggung jawab**: Nevita Ttriya Yuliana
+- **File utama**: `etl_pentaho/etl_2/TR_fact_failure.ktr` dan job orkestrasi `etl_pentaho/etl_2/JOB_ETL_PdM_Failure.kjb`
+- **File pendukung pada job**: `TR_dim_date.ktr`, `TR_dim_time.ktr`, `TR_dim_machine.ktr`, `TR_dim_component.ktr`, serta arsip CSV pada `etl_pentaho/etl_2/output/` (`dim_component.csv`, `dim_machine.csv`, `fact_failure.csv`)
+- **Sumber & koneksi**: File CSV sumber (`${INPUT_DIR}/PdM_failures.csv` dan `PdM_machines.csv`) → PostgreSQL (`conn_dw_pdm`) dan file CSV output
+
+Catatan: fokus penugasan ETL-2 adalah pemuatan tabel fakta `fact_failure` melalui `TR_fact_failure.ktr`. Empat transformasi dimensi disertakan di dalam `JOB_ETL_PdM_Failure.kjb` agar paket ETL-2 juga dapat dijalankan secara mandiri dari file CSV sumber.
+
+**Alur `TR_fact_failure.ktr`:**
+
+| Urutan | Nama Step | Tipe Step | Fungsi |
+| -----: | --------- | --------- | ------ |
+| 1 | `Baca PdM_failures.csv` | CSV file input | Membaca 761 baris kejadian kegagalan (`datetime`, `machineID`, `failure`) |
+| 2 | `Pecah datetime` | Modified JavaScript value | Mengurai `datetime` menjadi `date_key` (`YYYYMMDD`), `time_key` (jam `0-23`), `failure_datetime`, dan menetapkan `failure_count = 1` |
+| 3 | `Lookup component_key` | Stream lookup | Mencocokkan kode komponen (`failure = component_id`) terhadap stream `Baca dim_component.csv` |
+| 4 | `Lookup machine_key` | Stream lookup | Mencocokkan `machineID = machine_id` terhadap stream `Baca dim_machine.csv` |
+| 5 | `Filter lookup valid` | Filter rows | Menyaring baris yang memiliki hasil lookup valid (baris gagal dialihkan ke dummy `Baris ditolak`) |
+| 6 | `Urutkan berdasarkan waktu` → `Buat failure_id` → `Urutkan kolom fact_failure` | Sort rows, Add sequence, Select values | Mengurutkan kejadian secara kronologis, membangkitkan `failure_id`, dan menata urutan kolom target |
+| 7 | `Table output` & `Tulis fact_failure.csv` | Table output, Text file output | Memuat 761 baris ke tabel `fact_failure` di PostgreSQL sekaligus menyimpan `output/fact_failure.csv` |
+
+![Job orkestrasi JOB_ETL_PdM_Failure pada ETL-2](images/etl/2/job.png)
+
+*Gambar: Job `JOB_ETL_PdM_Failure.kjb` yang mengorkestrasi transformasi pendukung dimensi dan `TR_fact_failure`.*
+
+![Transformasi utama TR_fact_failure pada ETL-2](images/etl/2/tr_fact_failure.png)
+
+*Gambar: Transformasi utama `TR_fact_failure.ktr` untuk memuat 761 baris ke `fact_failure`.*
+
+**Transformasi pendukung pada `JOB_ETL_PdM_Failure.kjb`:**
+
+- `TR_dim_date.ktr`: membangkitkan 580 baris tanggal (`2014-06-01` s.d. `2016-01-01`) menggunakan *Row generator*, *Add sequence*, dan *Modified JavaScript value* ke tabel `dim_date`.
+- `TR_dim_time.ktr`: membangkitkan 24 baris jam (`0-23`) beserta `time_label` dan `period_of_day` (`Dini hari`, `Pagi`, `Siang`, `Malam`) ke tabel `dim_time`.
+- `TR_dim_machine.ktr`: membaca `PdM_machines.csv` (100 mesin), menambahkan `machine_key` serta atribut SCD awal (`effective_date = 2014-06-01`, `expiry_date = 9999-12-31`, `is_current = 1`), lalu menulis ke `dim_machine` dan `output/dim_machine.csv`.
+- `TR_dim_component.ktr`: membentuk 4 baris komponen (`comp1`-`comp4`) melalui *Data grid* lalu menulis ke `dim_component` dan `output/dim_component.csv`.
+
+![Transformasi pendukung TR_dim_date pada ETL-2](images/etl/2/tr_dim_date.png)
+
+*Gambar: Transformasi pendukung `TR_dim_date.ktr` (580 hari) pada paket ETL-2.*
+
+![Transformasi pendukung TR_dim_time pada ETL-2](images/etl/2/tr_dim_time.png)
+
+*Gambar: Transformasi pendukung `TR_dim_time.ktr` (24 jam) pada paket ETL-2.*
+
+![Transformasi pendukung TR_dim_machine pada ETL-2](images/etl/2/tr_dim_machine.png)
+
+*Gambar: Transformasi pendukung `TR_dim_machine.ktr` (100 mesin) pada paket ETL-2.*
+
+![Transformasi pendukung TR_dim_component pada ETL-2](images/etl/2/tr_dim_component.png)
+
+*Gambar: Transformasi pendukung `TR_dim_component.ktr` (4 komponen) pada paket ETL-2.*
+
+#### A.5.3 ETL-3: `fact_maintenance` (`etl_pentaho/etl_3/`)
+
+- **Penanggung jawab**: Arifah Zhafirah Wikananda
+- **File transformasi**: `etl_pentaho/etl_3/tr_fact_maintenance.ktr`
+- **Koneksi database**: `conn_pdm_oltp` (`pdm_oltp` PostgreSQL) → `conn_pdm_dw` (`pdm_dw` PostgreSQL)
+
+| Urutan | Nama Step | Tipe Step | Fungsi |
+| -----: | --------- | --------- | ------ |
+| 1 | `Table input (maintenance_records)` | Table input | Mengambil 3.286 baris perawatan (`maintenance_id`, `machine_id`, `component_id`, `maintenance_datetime`, dan `maint_date`) dari `pdm_oltp` |
+| 2 | `Calculator (date & time)` → `Select values (date_key str)` → `Select values (date_key int)` | Calculator, Select values | Mengekstrak jam sebagai `time_key` (`HOUR_OF_DAY`) dan mengonversi `maint_date` menjadi integer `date_key` (`YYYYMMDD`) |
+| 3 | `Add constants (maintenance_count)` | Add constants | Menambahkan kolom konstanta `maintenance_count = 1` |
+| 4 | `Table input (failures)` → `Stream lookup (cek failure)` | Table input, Stream lookup | Mencocokkan (`machine_id`, `component_id`, `maint_date = failure_date`) terhadap daftar kejadian kegagalan (`is_failure = 1`) di `pdm_oltp.failures` |
+| 5 | `Value mapper (maintenance_type)` | Value mapper | Menurunkan `maintenance_type`: jika `is_failure = 1` dipetakan menjadi `Corrective` (743 baris), selain itu default `Preventive` (2.543 baris) |
+| 6 | `Database lookup (dim_component)` | Database lookup | Mengambil `component_key` dari `dim_component` berdasarkan `component_id` |
+| 7 | `Database lookup (dim_machine SCD)` | Database lookup | Mengambil `machine_key` dari `dim_machine` sesuai versi mesin pada tanggal perawatan (`effective_date <= maint_date` dan `expiry_date >= maint_date`) |
+| 8 | `Select values (kolom target)` → `Insert / update (fact_maintenance)` | Select values, Insert / update | Menata kolom target dan memuat 3.286 baris ke `fact_maintenance` berdasarkan kunci `maintenance_id` |
+
+![Alur transformasi dan step metrics ETL-3 fact_maintenance](images/etl/3/tr_fact_maintenance.png)
+
+*Gambar: Alur transformasi `tr_fact_maintenance.ktr` beserta Step Metrics (3.286 baris selesai dimuat ke `fact_maintenance`).*
+
+#### A.5.4 ETL-4: `fact_error` (`etl_pentaho/etl_4/`)
+
+- **Penanggung jawab**: Athaulla Hafizh
+- **File transformasi & job**: `etl_pentaho/etl_4/etl4_fact_error.ktr` dan `etl_pentaho/etl_4/etl4_job.kjb` (`START` → `Load fact_error` → `Sukses`)
+- **Sumber & koneksi**: File CSV `${SRC_DIR}/PdM_errors.csv` → database `pdm_dw` (pada file `.ktr` ini koneksi target dinamai `pdm_dw_mysql`)
+
+| Urutan | Nama Step | Tipe Step | Fungsi |
+| -----: | --------- | --------- | ------ |
+| 1 | `Baca PdM_errors.csv` | CSV file input | Membaca 3.919 baris log error (`datetime`, `machineID`, `errorID`) |
+| 2 | `Derive date_key dan time_key` | Modified JavaScript value | Menghitung `date_key` (`YYYYMMDD`), `time_key` (jam `0-23`), dan menetapkan `error_count = 1` |
+| 3 | `Baca dim_machine` → `Lookup machine_key` | Table input, Stream lookup | Membaca pasangan (`machine_id`, `machine_key`) dari `dim_machine` lalu mencocokkan `machineID = machine_id` |
+| 4 | `Baca dim_error` → `Lookup error_type_key` | Table input, Stream lookup | Membaca pasangan (`error_id`, `error_type_key`) dari `dim_error` lalu mencocokkan `errorID = error_id` |
+| 5 | `Tulis fact_error` | Table output | Memuat 3.919 baris hasil transformasi ke tabel `fact_error` |
+
+![Alur transformasi dan log eksekusi ETL-4 fact_error](images/etl/4/transform_fact_error.png)
+
+*Gambar: Alur transformasi `etl4_fact_error.ktr` beserta log eksekusi (3.919 baris dimuat ke `fact_error`).*
+
+#### A.5.5 ETL-5: Semua Dimensi (`etl_pentaho/etl_5/`)
+
+- **Penanggung jawab**: Nabhan Rizqi Julian Saputro
+- **File job orkestrasi**: `etl_pentaho/etl_5/jb_etl5_load_dimensions.kjb`
+- **File transformasi**: `tr_dim_date.ktr`, `tr_dim_time.ktr`, `tr_dim_component.ktr`, `tr_dim_error.ktr`, `tr_dim_machine.ktr`
+- **Koneksi database**: `conn_pdm_oltp` (`pdm_oltp` PostgreSQL) → `conn_pdm_dw` (`pdm_dw` PostgreSQL)
+
+Job `jb_etl5_load_dimensions.kjb` mengeksekusi lima transformasi dimensi secara berurutan dari `Start` hingga `Success`:
+
+| Urutan Job | Entry pada Job | File Transformasi | Target | Ringkasan Proses |
+| ---------: | -------------- | ----------------- | ------ | ---------------- |
+| 1 | `Transformation` | `tr_dim_date.ktr` | `dim_date` | Membangkitkan 580 hari (`2014-06-01` s.d. `2016-01-01`) via *Generate rows*, *Add sequence*, *Calculator*, dan 4 *Value mapper* (`day_of_week`, `day_name`, `is_weekend`, `month_name`), lalu `Insert / update` berdasarkan `date_key` |
+| 2 | `Transformation 2` | `tr_dim_time.ktr` | `dim_time` | Menjalankan query `generate_series(0, 23)` pada *Table input* untuk membentuk 24 jam (`time_key`, `hour`, `time_label`, `period_of_day`), lalu `Insert / update` berdasarkan `time_key` |
+| 3 | `Transformation 3` | `tr_dim_component.ktr` | `dim_component` | Mengambil `component_id` dan `component_name` dari `pdm_oltp.components` (4 baris), lalu `Insert / update` ke `dim_component` |
+| 4 | `Transformation 4` | `tr_dim_error.ktr` | `dim_error` | Mengambil `error_id` dan `error_name` dari `pdm_oltp.error_types` (5 baris), lalu `Insert / update` ke `dim_error` |
+| 5 | `Transformation 5` | `tr_dim_machine.ktr` | `dim_machine` | Memuat dan memperbarui dimensi mesin dengan logika gabungan **SCD Type 0, Type 1, dan Type 2** |
+
+![Alur job jb_etl5_load_dimensions pada ETL-5](images/etl/5/load_dimension.png)
+
+*Gambar: Alur eksekusi berurutan kelima transformasi dimensi pada `jb_etl5_load_dimensions.kjb`.*
+
+**1. Transformasi `tr_dim_date.ktr` (`dim_date`)**
+
+![Alur transformasi tr_dim_date pada ETL-5](images/etl/5/transform_dim_date_input.png)
+
+*Gambar: Rangkaian step pembangkitan kalender pada `tr_dim_date.ktr`.*
+
+![Preview output dim_date pada ETL-5](images/etl/5/transform_dim_date_output.png)
+
+*Gambar: Preview hasil pembangkitan atribut tanggal pada `tr_dim_date.ktr`.*
+
+**2. Transformasi `tr_dim_time.ktr` (`dim_time`)**
+
+![Alur transformasi dan query SQL tr_dim_time pada ETL-5](images/etl/5/transform_dim_time_input.png)
+
+*Gambar: Alur transformasi dan query `generate_series(0, 23)` pada `tr_dim_time.ktr`.*
+
+![Preview output dim_time pada ETL-5](images/etl/5/transform_dim_time_output.png)
+
+*Gambar: Preview 24 jam beserta klasifikasi `period_of_day` pada `tr_dim_time.ktr`.*
+
+**3. Transformasi `tr_dim_component.ktr` (`dim_component`)**
+
+![Alur transformasi dan query SQL tr_dim_component pada ETL-5](images/etl/5/transform_dim_component_input.png)
+
+*Gambar: Alur pembacaan tabel `components` dari OLTP dan `Insert / update` pada `tr_dim_component.ktr`.*
+
+![Preview output dim_component pada ETL-5](images/etl/5/transform_dim_component_output.png)
+
+*Gambar: Preview data `comp1` sampai `comp4` pada `tr_dim_component.ktr`.*
+
+**4. Transformasi `tr_dim_error.ktr` (`dim_error`)**
+
+![Alur transformasi dan query SQL tr_dim_error pada ETL-5](images/etl/5/transform_dim_error_input.png)
+
+*Gambar: Alur pembacaan tabel `error_types` dari OLTP dan `Insert / update` pada `tr_dim_error.ktr`.*
+
+![Preview output dim_error pada ETL-5](images/etl/5/transform_dim_error_output.png)
+
+*Gambar: Preview data `error1` sampai `error5` pada `tr_dim_error.ktr`.*
+
+**5. Transformasi `tr_dim_machine.ktr` (`dim_machine` — SCD Type 0, 1, dan 2)**
+
+Alur pencabangan SCD pada `tr_dim_machine.ktr`:
+
+- `Table input` membaca `machine_id` (SCD Type 0), `model_id`, dan `age` dari `pdm_oltp.machines`, diikuti `Add constants` (`const_current = 1`, `const_init_date = 2014-06-01`, `const_expiry = 9999-12-31`).
+- `Database lookup` mencari versi mesin yang sedang aktif (`is_current = 1`) di `pdm_dw.dim_machine` untuk mendapatkan `dw_machine_key`, `dw_model`, dan `dw_age`.
+- `Filter rows` (`dw_machine_key IS NULL`): jika mesin belum terdaftar di DW, baris baru langsung dimasukkan melalui `Table output`.
+- `Filter rows 2` (`model_id <> dw_model` — **SCD Type 2 + Type 1**): jika model berubah, step SQL memperbarui `age` pada `machine_id` tersebut, menutup versi aktif sebelumnya (`expiry_date = CURRENT_DATE - 1`, `is_current = 0`), dan menyisipkan baris versi baru (`effective_date = CURRENT_DATE`, `expiry_date = 9999-12-31`, `is_current = 1`). *(Pada tangkapan layar desain awal di bawah, tiga operasi SQL ini tampak sebagai tiga step berurutan `Execute SQL script` → `Update Close Old` → `Insert New Version`, yang pada file akhir `tr_dim_machine.ktr` telah disatukan ke dalam satu step `Execute SQL script`.)*
+- `Filter rows 3` (`age <> dw_age` — **SCD Type 1**): jika model tidak berubah tetapi `age` berubah, `Execute SQL script 2` menimpa kolom `age` (`UPDATE dim_machine SET age = ? WHERE machine_id = ?`).
+
+![Alur transformasi SCD tr_dim_machine pada ETL-5](images/etl/5/transform_dim_machine_input.png)
+
+*Gambar: Alur deteksi dan pembaruan SCD Type 0/1/2 beserta query sumber pada `tr_dim_machine.ktr`.*
+
+![Preview hasil lookup SCD tr_dim_machine pada ETL-5](images/etl/5/transform_dim_machine_output.png)
+
+*Gambar: Preview hasil lookup dan atribut SCD pada `tr_dim_machine.ktr` (terlihat contoh histori versi baru `dw_machine_key = 101` pada `machine_id = 1`).*
+
+#### A.5.6 Validasi hasil ETL
 
 | Tabel                                | Nilai yang diharapkan                       |
 | ------------------------------------ | ------------------------------------------- |
